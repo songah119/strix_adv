@@ -2,12 +2,18 @@ import asyncio
 import base64
 import contextlib
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any, cast
 
-from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
-
+from playwright.async_api import (  # type: ignore[reportMissingImports,reportUnknownVariableType]
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    async_playwright,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,15 +67,25 @@ async def _create_browser() -> Browser:
         _state.playwright = None
 
     _state.playwright = await async_playwright().start()
-    _state.browser = await _state.playwright.chromium.launch(
-        headless=True,
-        args=[
+    launch_options: dict[str, Any] = {
+        "headless": True,
+        "args": [
             "--no-sandbox",
             "--disable-dev-shm-usage",
             "--disable-gpu",
             "--disable-web-security",
         ],
+    }
+
+    proxy_url = (
+        os.getenv("STRIX_BROWSER_PROXY")
+        or os.getenv("STRIX_PROXY_TOOLS")
+        or os.getenv("STRIX_PROXY_ALL")
     )
+    if proxy_url:
+        launch_options["proxy"] = {"server": proxy_url}
+
+    _state.browser = await _state.playwright.chromium.launch(**launch_options)
     return _state.browser
 
 
@@ -424,7 +440,7 @@ class BrowserInstance:
                     break
 
             if len(truncated_logs) < len(logs):
-                truncation_notice = {
+                truncation_notice: dict[str, Any] = {
                     "type": "info",
                     "text": (
                         f"[TRUNCATED: {len(logs) - len(truncated_logs)} older logs "

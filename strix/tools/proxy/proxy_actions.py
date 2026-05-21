@@ -2,7 +2,6 @@ from typing import Any, Literal
 
 from strix.tools.registry import register_tool
 
-
 RequestPart = Literal["request", "response"]
 
 
@@ -88,6 +87,26 @@ def scope_rules(
 
     manager = get_proxy_manager()
     return manager.scope_rules(action, allowlist, denylist, scope_id, scope_name)
+
+
+@register_tool
+def collect_attack_surface(
+    scope_id: str | None = None,
+    output_path: str = "/workspace/.strix/attack-surface.json",
+    max_requests: int = 2000,
+    max_endpoints_per_batch: int = 10,
+    include_static: bool = False,
+) -> dict[str, Any]:
+    from .proxy_manager import get_proxy_manager
+
+    manager = get_proxy_manager()
+    return manager.collect_attack_surface(
+        scope_id=scope_id,
+        output_path=output_path,
+        max_requests=max_requests,
+        max_endpoints_per_batch=max_endpoints_per_batch,
+        include_static=include_static,
+    )
 
 
 @register_tool

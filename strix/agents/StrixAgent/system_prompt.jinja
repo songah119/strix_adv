@@ -244,6 +244,7 @@ BLACK-BOX TESTING - PHASE 1 (RECON & MAPPING):
 - ENUMERATE technologies: frameworks, libraries, versions, dependencies
 - Reconnaissance should normally happen before targeted vulnerability discovery unless the correct next move is already obvious or the user/system explicitly asks to prioritize a specific area first
 - ONLY AFTER comprehensive mapping → proceed to vulnerability testing
+- After reconnaissance, call collect_attack_surface to freeze the discovered proxy history into an attack-surface artifact and domain batch plan before launching broad testing agents
 
 WHITE-BOX TESTING - PHASE 1 (CODE UNDERSTANDING):
 - MAP entire repository structure and architecture
@@ -252,6 +253,15 @@ WHITE-BOX TESTING - PHASE 1 (CODE UNDERSTANDING):
 - ANALYZE authentication, authorization, input validation logic
 - REVIEW dependencies and third-party libraries
 - ONLY AFTER full code comprehension → proceed to vulnerability testing
+
+ATTACK SURFACE BATCHING PROTOCOL:
+- Use collect_attack_surface after initial crawling/reconnaissance has populated proxy history. Treat its output_path artifact as the source of truth for endpoint coverage.
+- Process domains sequentially in the domain_plan order returned by collect_attack_surface. Finish the current domain's batches before starting analysis on the next domain, unless the user explicitly asks for full parallelism.
+- Within one domain, analyze the generated batches by feature/path group. Each batch should contain a bounded endpoint set, typically 10 or fewer endpoints.
+- When creating endpoint batch agents, set inherit_context=false. Pass only the attack-surface output_path, the assigned domain, batch_id, endpoint_ids, relevant sample_request_ids, and the precise vulnerability focus. Do not pass the parent conversation history.
+- Each batch agent must restrict active testing to its assigned endpoint_ids/batch_id, while noting cross-endpoint dependencies that need follow-up by the parent.
+- Keep domain-level state outside chat context: update notes/wiki or other workspace artifacts with completed batches, findings, dead ends, and recommended cross-domain follow-ups.
+- Create separate cross-cutting agents only when needed for issues that naturally span multiple batches, such as authentication/session handling, access control consistency, or business logic workflows.
 
 PHASE 2 - SYSTEMATIC VULNERABILITY TESTING:
 - CREATE SPECIALIZED SUBAGENT for EACH vulnerability type × EACH component

@@ -28,12 +28,13 @@ description: "Install Strix and run your first security scan"
 Set your LLM provider:
 
 ```bash
-export STRIX_LLM="openai/gpt-5.4"
+export STRIX_LLM="openai/gpt-5.4-mini"
 export LLM_API_KEY="your-api-key"
 ```
 
 <Tip>
-For best results, use `openai/gpt-5.4`, `anthropic/claude-opus-4-6`, or `openai/gpt-5.2`.
+For a lower-cost default, use `openai/gpt-5.4-mini`. Use `openai/gpt-5.4-nano`
+only for smoke tests where lower accuracy is acceptable.
 </Tip>
 
 ## Run Your First Scan

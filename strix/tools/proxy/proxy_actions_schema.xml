@@ -207,6 +207,50 @@
     </examples>
   </tool>
 
+  <tool name="collect_attack_surface">
+    <description>Freeze the currently discovered attack surface from Caido proxy history into a JSON artifact and create a domain-by-domain batch plan.
+
+    Use this after reconnaissance/crawling and before systematic vulnerability testing. It deduplicates observed requests into endpoint route templates, groups them by domain and feature path, scores risky endpoints, and writes the full inventory to /workspace/.strix/attack-surface.json by default.</description>
+    <parameters>
+      <parameter name="scope_id" type="string" required="false">
+        <description>Scope ID to filter requests before building the inventory.</description>
+      </parameter>
+      <parameter name="output_path" type="string" required="false">
+        <description>Artifact path to write. Default: /workspace/.strix/attack-surface.json</description>
+      </parameter>
+      <parameter name="max_requests" type="integer" required="false">
+        <description>Maximum recent proxy requests to include when building the inventory. Default: 2000</description>
+      </parameter>
+      <parameter name="max_endpoints_per_batch" type="integer" required="false">
+        <description>Maximum number of deduplicated endpoints per analysis batch. Default: 10</description>
+      </parameter>
+      <parameter name="include_static" type="boolean" required="false">
+        <description>Whether to include static assets such as images, CSS, JS, fonts, and sourcemaps. Default: false</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Response containing:
+        - success and output_path
+        - summary with request/domain/endpoint/batch counts
+        - domain_plan ordered by risk, with each domain's batches
+        - next_steps for fresh-context batch analysis</description>
+    </returns>
+    <notes>
+  Recommended workflow:
+  1. Perform crawl/browser/ffuf/arjun/API-doc reconnaissance.
+  2. Call collect_attack_surface().
+  3. Analyze domains sequentially in domain_plan order.
+  4. For each batch, create subagents with inherit_context=false and pass only output_path plus batch_id.
+  5. Wait for all batches in one domain to finish before starting the next domain.
+    </notes>
+    <examples>
+  <function=collect_attack_surface>
+  <parameter=max_requests>2000</parameter>
+  <parameter=max_endpoints_per_batch>10</parameter>
+  </function>
+    </examples>
+  </tool>
+
   <tool name="list_sitemap">
     <description>View hierarchical sitemap of discovered attack surface from proxied traffic.
 

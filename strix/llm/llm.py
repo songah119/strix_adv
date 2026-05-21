@@ -1,5 +1,8 @@
 import asyncio
+import contextlib
+import math
 import re
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -30,6 +33,9 @@ _THINKING_BLOCK_RE = re.compile(r"<think(?:ing)?[^>]*>.*?</think(?:ing)?>", re.D
 _THINKING_BLOCK_OR_OPEN_RE = re.compile(
     r"<think(?:ing)?[^>]*>.*?(?:</think(?:ing)?>|\Z)", re.DOTALL
 )
+_RETRY_AFTER_RE = re.compile(r"try again in\s+([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
+_MAX_LLM_CONCURRENCY = max(1, int(Config.get("strix_llm_max_concurrency") or "2"))
+_LLM_REQUEST_GATE = threading.BoundedSemaphore(_MAX_LLM_CONCURRENCY)
 
 
 def _find_end_tag_outside_thinking(content: str, end_tag: str) -> int:
@@ -43,10 +49,19 @@ def _find_end_tag_outside_thinking(content: str, end_tag: str) -> int:
 
 
 class LLMRequestFailedError(Exception):
-    def __init__(self, message: str, details: str | None = None):
+    def __init__(
+        self,
+        message: str,
+        details: str | None = None,
+        *,
+        retry_after: float | None = None,
+        transient: bool = False,
+    ):
         super().__init__(message)
         self.message = message
         self.details = details
+        self.retry_after = retry_after
+        self.transient = transient
 
 
 @dataclass
@@ -183,7 +198,7 @@ class LLM:
             except Exception as e:  # noqa: BLE001
                 if attempt >= max_retries or not self._should_retry(e):
                     self._raise_error(e)
-                wait = min(90, 2 * (2**attempt))
+                wait = self._retry_delay_seconds(e, attempt)
                 await asyncio.sleep(wait)
 
     async def _stream(self, messages: list[dict[str, Any]]) -> AsyncIterator[LLMResponse]:
@@ -193,35 +208,39 @@ class LLM:
 
         self._total_stats.requests += 1
         timeout = self.config.timeout
-        response = await asyncio.wait_for(
-            acompletion(**self._build_completion_args(messages), stream=True),
-            timeout=timeout,
-        )
+        await asyncio.to_thread(_LLM_REQUEST_GATE.acquire)
+        try:
+            response = await asyncio.wait_for(
+                acompletion(**self._build_completion_args(messages), stream=True),
+                timeout=timeout,
+            )
 
-        async_iter = response.__aiter__()
-        while True:
-            try:
-                chunk = await asyncio.wait_for(async_iter.__anext__(), timeout=timeout)
-            except StopAsyncIteration:
-                break
-            chunks.append(chunk)
-            if done_streaming:
-                done_streaming += 1
-                if getattr(chunk, "usage", None) or done_streaming > 5:
+            async_iter = response.__aiter__()
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(async_iter.__anext__(), timeout=timeout)
+                except StopAsyncIteration:
                     break
-                continue
-            delta = self._get_chunk_content(chunk)
-            if delta:
-                accumulated += delta
-                check_content = _THINKING_BLOCK_OR_OPEN_RE.sub("", accumulated)
-                if "</function>" in check_content or "</invoke>" in check_content:
-                    end_tag = "</function>" if "</function>" in check_content else "</invoke>"
-                    pos = _find_end_tag_outside_thinking(accumulated, end_tag)
-                    accumulated = accumulated[: pos + len(end_tag)]
-                    yield LLMResponse(content=accumulated)
-                    done_streaming = 1
+                chunks.append(chunk)
+                if done_streaming:
+                    done_streaming += 1
+                    if getattr(chunk, "usage", None) or done_streaming > 5:
+                        break
                     continue
-                yield LLMResponse(content=accumulated)
+                delta = self._get_chunk_content(chunk)
+                if delta:
+                    accumulated += delta
+                    check_content = _THINKING_BLOCK_OR_OPEN_RE.sub("", accumulated)
+                    if "</function>" in check_content or "</invoke>" in check_content:
+                        end_tag = "</function>" if "</function>" in check_content else "</invoke>"
+                        pos = _find_end_tag_outside_thinking(accumulated, end_tag)
+                        accumulated = accumulated[: pos + len(end_tag)]
+                        yield LLMResponse(content=accumulated)
+                        done_streaming = 1
+                        continue
+                    yield LLMResponse(content=accumulated)
+        finally:
+            _LLM_REQUEST_GATE.release()
 
         if chunks:
             self._update_usage_stats(stream_chunk_builder(chunks))
@@ -353,11 +372,39 @@ class LLM:
         )
         return code is None or litellm._should_retry(code)
 
+    def _retry_after_seconds(self, e: Exception) -> float | None:
+        response = getattr(e, "response", None)
+        headers = getattr(response, "headers", None)
+        if headers:
+            retry_after = headers.get("retry-after") or headers.get("Retry-After")
+            if retry_after:
+                with contextlib.suppress(ValueError):
+                    return max(0.0, float(retry_after))
+
+        match = _RETRY_AFTER_RE.search(str(e))
+        if match:
+            with contextlib.suppress(ValueError):
+                return max(0.0, float(match.group(1)))
+
+        return None
+
+    def _retry_delay_seconds(self, e: Exception, attempt: int) -> float:
+        provider_delay = self._retry_after_seconds(e)
+        exponential_delay = min(90.0, float(2 * (2**attempt)))
+        if provider_delay is None:
+            return exponential_delay
+        return min(90.0, max(exponential_delay, provider_delay + 1.0))
+
     def _raise_error(self, e: Exception) -> None:
         from strix.telemetry import posthog
 
         posthog.error("llm_error", type(e).__name__)
-        raise LLMRequestFailedError(f"LLM request failed: {type(e).__name__}", str(e)) from e
+        raise LLMRequestFailedError(
+            f"LLM request failed: {type(e).__name__}",
+            str(e),
+            retry_after=self._retry_after_seconds(e),
+            transient=self._should_retry(e),
+        ) from e
 
     def _is_anthropic(self) -> bool:
         if not self.config.model_name:

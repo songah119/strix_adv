@@ -18,11 +18,17 @@ from strix.config import Config
 from . import SandboxInitializationError
 from .runtime import AbstractRuntime, SandboxInfo
 
-
 HOST_GATEWAY_HOSTNAME = "host.docker.internal"
 DOCKER_TIMEOUT = 60
 CONTAINER_TOOL_SERVER_PORT = 48081
 CONTAINER_CAIDO_PORT = 48080
+DEFAULT_CAIDO_HOST_PORT = 48080
+SANDBOX_PROXY_ENV_KEYS = (
+    "STRIX_PROXY_ALL",
+    "STRIX_PROXY_TOOLS",
+    "STRIX_BROWSER_PROXY",
+    "STRIX_CAIDO_HOST_PORT",
+)
 
 
 class DockerRuntime(AbstractRuntime):
@@ -44,6 +50,48 @@ class DockerRuntime(AbstractRuntime):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("", 0))
             return cast("int", s.getsockname()[1])
+
+    def _uses_random_caido_host_port(self) -> bool:
+        configured = Config.get("strix_caido_host_port")
+        return configured is not None and not str(configured).strip()
+
+    def _ensure_local_host_port_available(self, port: int, service_name: str) -> None:
+        if os.getenv("DOCKER_HOST"):
+            return
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("", port))
+            except OSError as e:
+                raise SandboxInitializationError(
+                    f"{service_name} host port {port} is already in use",
+                    (
+                        f"Free localhost:{port}, set STRIX_CAIDO_HOST_PORT to another "
+                        "port, or set STRIX_CAIDO_HOST_PORT= to use a random port."
+                    ),
+                ) from e
+
+    def _resolve_caido_host_port(self) -> int:
+        configured = Config.get("strix_caido_host_port")
+        if configured is None:
+            return DEFAULT_CAIDO_HOST_PORT
+
+        configured = str(configured).strip()
+        if not configured:
+            return self._find_available_port()
+
+        try:
+            port = int(configured)
+        except ValueError as e:
+            raise ValueError("STRIX_CAIDO_HOST_PORT must be an integer port") from e
+
+        if port <= 0 or port > 65535:
+            raise ValueError("STRIX_CAIDO_HOST_PORT must be between 1 and 65535")
+
+        return port
+
+    def _sandbox_proxy_env(self) -> dict[str, str]:
+        return {key: value for key in SANDBOX_PROXY_ENV_KEYS if (value := os.getenv(key))}
 
     def _get_scan_id(self, agent_id: str) -> str:
         try:
@@ -127,7 +175,9 @@ class DockerRuntime(AbstractRuntime):
                     time.sleep(1)
 
                 self._tool_server_port = self._find_available_port()
-                self._caido_port = self._find_available_port()
+                self._caido_port = self._resolve_caido_host_port()
+                if not self._uses_random_caido_host_port():
+                    self._ensure_local_host_port_available(self._caido_port, "Caido")
                 self._tool_server_token = secrets.token_urlsafe(32)
                 execution_timeout = Config.get("strix_sandbox_execution_timeout") or "120"
 
@@ -149,6 +199,7 @@ class DockerRuntime(AbstractRuntime):
                         "TOOL_SERVER_TOKEN": self._tool_server_token,
                         "STRIX_SANDBOX_EXECUTION_TIMEOUT": str(execution_timeout),
                         "HOST_GATEWAY": HOST_GATEWAY_HOSTNAME,
+                        **self._sandbox_proxy_env(),
                     },
                     extra_hosts={HOST_GATEWAY_HOSTNAME: "host-gateway"},
                     tty=True,
@@ -239,7 +290,10 @@ class DockerRuntime(AbstractRuntime):
                         tar.add(item, arcname=arcname)
 
             tar_buffer.seek(0)
-            container.put_archive("/workspace", tar_buffer.getvalue())
+            archive_bytes: bytes = tar_buffer.getvalue()
+            container.put_archive(  # type: ignore[reportUnknownMemberType]
+                "/workspace", archive_bytes
+            )
             container.exec_run(
                 "chown -R pentester:pentester /workspace && chmod -R 755 /workspace",
                 user="root",

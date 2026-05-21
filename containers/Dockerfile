@@ -2,6 +2,11 @@ FROM kalilinux/kali-rolling:latest
 
 LABEL description="AI Agent Penetration Testing Environment with Comprehensive Automated Tools"
 
+ARG KALI_APT_MIRROR=http://kali.download/kali/
+
+RUN sed -i "s|http://http.kali.org/kali/|${KALI_APT_MIRROR}|g" \
+    /etc/apt/sources.list.d/kali.sources
+
 RUN apt-get update && \
     apt-get install -y kali-archive-keyring sudo && \
     apt-get update && \
@@ -219,5 +224,10 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 USER pentester
 WORKDIR /workspace
+
+ARG STRIX_PROXY_TOOLS_DEFAULT=""
+ARG STRIX_BROWSER_PROXY_DEFAULT=""
+ENV STRIX_PROXY_TOOLS=${STRIX_PROXY_TOOLS_DEFAULT}
+ENV STRIX_BROWSER_PROXY=${STRIX_BROWSER_PROXY_DEFAULT}
 
 ENTRYPOINT ["docker-entrypoint.sh"]

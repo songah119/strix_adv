@@ -11,12 +11,12 @@ Set your model and API key:
 
 | Model             | Provider      | Configuration                    |
 | ----------------- | ------------- | -------------------------------- |
-| GPT-5.4           | OpenAI        | `openai/gpt-5.4`                 |
+| GPT-5.4 mini      | OpenAI        | `openai/gpt-5.4-mini`            |
 | Claude Sonnet 4.6 | Anthropic     | `anthropic/claude-sonnet-4-6`    |
 | Gemini 3 Pro      | Google Vertex | `vertex_ai/gemini-3-pro-preview` |
 
 ```bash
-export STRIX_LLM="openai/gpt-5.4"
+export STRIX_LLM="openai/gpt-5.4-mini"
 export LLM_API_KEY="your-api-key"
 ```
 
@@ -35,7 +35,7 @@ See the [Local Models guide](/llm-providers/local) for setup instructions and re
 
 <CardGroup cols={2}>
   <Card title="OpenAI" href="/llm-providers/openai">
-    GPT-5.4 models.
+    GPT-5.4 mini models.
   </Card>
   <Card title="Anthropic" href="/llm-providers/anthropic">
     Claude Opus, Sonnet, and Haiku.
@@ -50,7 +50,7 @@ See the [Local Models guide](/llm-providers/local) for setup instructions and re
     Claude and Titan models via AWS.
   </Card>
   <Card title="Azure OpenAI" href="/llm-providers/azure">
-    GPT-5.4 via Azure.
+    GPT-5.4 mini via Azure.
   </Card>
   <Card title="Local Models" href="/llm-providers/local">
     Llama 4, Mistral, and self-hosted models.
@@ -62,7 +62,7 @@ See the [Local Models guide](/llm-providers/local) for setup instructions and re
 Use LiteLLM's `provider/model-name` format:
 
 ```
-openai/gpt-5.4
+openai/gpt-5.4-mini
 anthropic/claude-sonnet-4-6
 vertex_ai/gemini-3-pro-preview
 bedrock/anthropic.claude-4-5-sonnet-20251022-v1:0

@@ -6,13 +6,24 @@ description: "Configure Strix with OpenAI models"
 ## Setup
 
 ```bash
-export STRIX_LLM="openai/gpt-5.4"
+export STRIX_LLM="openai/gpt-5.4-mini"
 export LLM_API_KEY="sk-..."
 ```
 
 ## Available Models
 
 See [OpenAI Models Documentation](https://platform.openai.com/docs/models) for the full list of available models.
+
+Recommended low-cost options:
+
+| Use case | Model |
+| --- | --- |
+| Default Strix scans | `openai/gpt-5.4-mini` |
+| Very cheap smoke tests | `openai/gpt-5.4-nano` |
+| Higher accuracy, higher cost | `openai/gpt-5.4` |
+
+ChatGPT subscriptions and API billing are separate. A ChatGPT Pro subscription
+does not remove the need for an API key and API billing.
 
 ## Get API Key
 
@@ -25,7 +36,7 @@ See [OpenAI Models Documentation](https://platform.openai.com/docs/models) for t
 For OpenAI-compatible APIs:
 
 ```bash
-export STRIX_LLM="openai/gpt-5.4"
+export STRIX_LLM="openai/gpt-5.4-mini"
 export LLM_API_KEY="your-key"
 export LLM_API_BASE="https://your-proxy.com/v1"
 ```

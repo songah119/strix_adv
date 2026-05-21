@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import math
 from typing import TYPE_CHECKING, Any, Optional
 
 
@@ -243,7 +244,7 @@ class BaseAgent(metaclass=AgentMeta):
                 continue
 
             except LLMRequestFailedError as e:
-                result = self._handle_llm_error(e, tracer)
+                result = await self._handle_llm_error(e, tracer)
                 if result is not None:
                     return result
                 continue
@@ -565,7 +566,7 @@ class BaseAgent(metaclass=AgentMeta):
 
         return {"success": False, "error": error_msg, "details": error_details}
 
-    def _handle_llm_error(
+    async def _handle_llm_error(
         self,
         error: LLMRequestFailedError,
         tracer: Optional["Tracer"],
@@ -573,6 +574,22 @@ class BaseAgent(metaclass=AgentMeta):
         error_msg = str(error)
         error_details = getattr(error, "details", None)
         self.state.add_error(error_msg)
+
+        retry_after = getattr(error, "retry_after", None)
+        is_transient = bool(getattr(error, "transient", False))
+
+        if is_transient and retry_after is not None:
+            wait_seconds = max(1, math.ceil(retry_after))
+            if tracer:
+                tracer.update_agent_status(
+                    self.state.agent_id,
+                    "waiting",
+                    f"{error_msg}; retrying in {wait_seconds}s",
+                )
+            await asyncio.sleep(wait_seconds)
+            if tracer:
+                tracer.update_agent_status(self.state.agent_id, "running")
+            return None
 
         if not self.interactive:
             self.state.set_completed({"success": False, "error": error_msg})

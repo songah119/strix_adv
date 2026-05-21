@@ -112,30 +112,47 @@ echo "✅ Caido project selected successfully."
 
 echo "Configuring system-wide proxy settings..."
 
+CAIDO_PROXY_URL="http://127.0.0.1:${CAIDO_PORT}"
+EFFECTIVE_PROXY_URL="${STRIX_PROXY_TOOLS:-${STRIX_PROXY_ALL:-$CAIDO_PROXY_URL}}"
+NO_PROXY_VALUE="127.0.0.1,localhost"
+
+export STRIX_CAIDO_PROXY_URL="$CAIDO_PROXY_URL"
+export STRIX_EFFECTIVE_PROXY_URL="$EFFECTIVE_PROXY_URL"
+export NO_PROXY="$NO_PROXY_VALUE"
+export no_proxy="$NO_PROXY_VALUE"
+
 cat << EOF | sudo tee /etc/profile.d/proxy.sh
-export http_proxy=http://127.0.0.1:${CAIDO_PORT}
-export https_proxy=http://127.0.0.1:${CAIDO_PORT}
-export HTTP_PROXY=http://127.0.0.1:${CAIDO_PORT}
-export HTTPS_PROXY=http://127.0.0.1:${CAIDO_PORT}
-export ALL_PROXY=http://127.0.0.1:${CAIDO_PORT}
+export http_proxy=${EFFECTIVE_PROXY_URL}
+export https_proxy=${EFFECTIVE_PROXY_URL}
+export HTTP_PROXY=${EFFECTIVE_PROXY_URL}
+export HTTPS_PROXY=${EFFECTIVE_PROXY_URL}
+export ALL_PROXY=${EFFECTIVE_PROXY_URL}
+export NO_PROXY=${NO_PROXY_VALUE}
+export no_proxy=${NO_PROXY_VALUE}
 export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export CAIDO_API_TOKEN=${TOKEN}
+export STRIX_CAIDO_PROXY_URL=${CAIDO_PROXY_URL}
+export STRIX_EFFECTIVE_PROXY_URL=${EFFECTIVE_PROXY_URL}
 EOF
 
 cat << EOF | sudo tee /etc/environment
-http_proxy=http://127.0.0.1:${CAIDO_PORT}
-https_proxy=http://127.0.0.1:${CAIDO_PORT}
-HTTP_PROXY=http://127.0.0.1:${CAIDO_PORT}
-HTTPS_PROXY=http://127.0.0.1:${CAIDO_PORT}
-ALL_PROXY=http://127.0.0.1:${CAIDO_PORT}
+http_proxy=${EFFECTIVE_PROXY_URL}
+https_proxy=${EFFECTIVE_PROXY_URL}
+HTTP_PROXY=${EFFECTIVE_PROXY_URL}
+HTTPS_PROXY=${EFFECTIVE_PROXY_URL}
+ALL_PROXY=${EFFECTIVE_PROXY_URL}
+NO_PROXY=${NO_PROXY_VALUE}
+no_proxy=${NO_PROXY_VALUE}
 CAIDO_API_TOKEN=${TOKEN}
+STRIX_CAIDO_PROXY_URL=${CAIDO_PROXY_URL}
+STRIX_EFFECTIVE_PROXY_URL=${EFFECTIVE_PROXY_URL}
 EOF
 
 cat << EOF | sudo tee /etc/wgetrc
 use_proxy=yes
-http_proxy=http://127.0.0.1:${CAIDO_PORT}
-https_proxy=http://127.0.0.1:${CAIDO_PORT}
+http_proxy=${EFFECTIVE_PROXY_URL}
+https_proxy=${EFFECTIVE_PROXY_URL}
 EOF
 
 echo "source /etc/profile.d/proxy.sh" >> ~/.bashrc

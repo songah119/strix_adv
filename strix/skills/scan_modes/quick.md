@@ -29,6 +29,7 @@ Optimize for fast feedback on critical security issues. Skip exhaustive enumerat
 - Map authentication and critical user flows
 - Identify exposed endpoints and entry points
 - Skip deep content discovery—test what's immediately accessible
+- If the target has many endpoints, run `collect_attack_surface()` after rapid orientation and use the highest-risk domain batches first. Keep batch agents fresh with `inherit_context=false`.
 
 ## Phase 2: High-Impact Targets
 

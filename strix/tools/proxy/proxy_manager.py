@@ -1,31 +1,101 @@
+# pyright: reportMissingImports=false, reportUnknownVariableType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportUnnecessaryIsInstance=false, reportConstantRedefinition=false
 import base64
+import json
 import os
 import re
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-import requests
-from gql import Client, gql
-from gql.transport.exceptions import TransportQueryError
-from gql.transport.requests import RequestsHTTPTransport
-from requests.exceptions import ProxyError, RequestException, Timeout
-
+import requests  # type: ignore[reportMissingImports,reportUnknownVariableType]
+from gql import Client, gql  # type: ignore[reportMissingImports,reportUnknownVariableType]
+from gql.transport.exceptions import (  # type: ignore[reportMissingImports]
+    TransportQueryError,
+)
+from gql.transport.requests import (  # type: ignore[reportMissingImports,reportUnknownVariableType]
+    RequestsHTTPTransport,
+)
+from requests.exceptions import (  # type: ignore[reportMissingImports,reportUnknownVariableType]
+    ProxyError,
+    RequestException,
+    Timeout,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 
 CAIDO_PORT = 48080  # Fixed port inside container
+DEFAULT_CAIDO_PROXY_URL = f"http://127.0.0.1:{CAIDO_PORT}"
+STATIC_EXTENSIONS = {
+    ".avif",
+    ".bmp",
+    ".css",
+    ".eot",
+    ".gif",
+    ".ico",
+    ".jpeg",
+    ".jpg",
+    ".js",
+    ".map",
+    ".mp3",
+    ".mp4",
+    ".otf",
+    ".png",
+    ".svg",
+    ".ttf",
+    ".webm",
+    ".webp",
+    ".woff",
+    ".woff2",
+}
+STATE_CHANGING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+SENSITIVE_PATH_KEYWORDS = {
+    "admin": 4,
+    "auth": 4,
+    "billing": 3,
+    "callback": 2,
+    "checkout": 3,
+    "download": 2,
+    "export": 2,
+    "file": 2,
+    "import": 2,
+    "internal": 4,
+    "login": 4,
+    "manage": 3,
+    "oauth": 4,
+    "order": 3,
+    "password": 4,
+    "payment": 4,
+    "profile": 2,
+    "report": 2,
+    "session": 4,
+    "token": 4,
+    "upload": 3,
+    "user": 2,
+    "webhook": 3,
+}
+UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+HEX_RE = re.compile(r"^[0-9a-f]{16,}$", re.IGNORECASE)
+TOKENISH_RE = re.compile(r"^[A-Za-z0-9_-]{24,}$")
 
 
 class ProxyManager:
     def __init__(self, auth_token: str | None = None):
-        host = "127.0.0.1"
-        self.base_url = f"http://{host}:{CAIDO_PORT}/graphql"
+        caido_proxy_url = os.getenv("STRIX_CAIDO_PROXY_URL", DEFAULT_CAIDO_PROXY_URL).rstrip("/")
+        outbound_proxy_url = (
+            os.getenv("STRIX_PROXY_TOOLS") or os.getenv("STRIX_PROXY_ALL") or caido_proxy_url
+        ).rstrip("/")
+
+        self.base_url = f"{caido_proxy_url}/graphql"
         self.proxies = {
-            "http": f"http://{host}:{CAIDO_PORT}",
-            "https": f"http://{host}:{CAIDO_PORT}",
+            "http": outbound_proxy_url,
+            "https": outbound_proxy_url,
         }
         self.auth_token = auth_token or os.getenv("CAIDO_API_TOKEN")
 
@@ -110,6 +180,314 @@ class ProxyManager:
             }
         except (TransportQueryError, ValueError, KeyError) as e:
             return {"requests": [], "total_count": 0, "error": f"Error fetching requests: {e}"}
+
+    def collect_attack_surface(
+        self,
+        scope_id: str | None = None,
+        output_path: str = "/workspace/.strix/attack-surface.json",
+        max_requests: int = 2000,
+        max_endpoints_per_batch: int = 10,
+        include_static: bool = False,
+    ) -> dict[str, Any]:
+        request_limit = max(1, max_requests)
+        page_size = min(request_limit, 500)
+        end_page = max(1, (request_limit + page_size - 1) // page_size)
+        requests_result = self.list_requests(
+            httpql_filter=None,
+            start_page=1,
+            end_page=end_page,
+            page_size=page_size,
+            sort_by="timestamp",
+            sort_order="desc",
+            scope_id=scope_id,
+        )
+        if requests_result.get("error"):
+            return {
+                "success": False,
+                "error": requests_result["error"],
+                "output_path": output_path,
+            }
+
+        raw_requests = requests_result.get("requests", [])
+        if not isinstance(raw_requests, list):
+            raw_requests = []
+
+        endpoints = self._build_endpoint_inventory(raw_requests, include_static)
+        domains = self._build_domain_batches(endpoints, max_endpoints_per_batch)
+        artifact = {
+            "schema_version": 1,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "caido_proxy_history",
+            "scope_id": scope_id,
+            "limits": {
+                "max_requests": request_limit,
+                "max_endpoints_per_batch": max_endpoints_per_batch,
+                "include_static": include_static,
+            },
+            "summary": {
+                "requests_seen": len(raw_requests),
+                "requests_total": requests_result.get("total_count", 0),
+                "requests_truncated": bool(
+                    requests_result.get("total_count", 0) > len(raw_requests)
+                ),
+                "domains": len(domains),
+                "endpoints": len(endpoints),
+                "batches": sum(len(domain["batches"]) for domain in domains),
+            },
+            "domains": domains,
+            "endpoints": endpoints,
+        }
+
+        try:
+            out_path = Path(output_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(artifact, indent=2, ensure_ascii=True), encoding="utf-8")
+        except OSError as e:
+            return {
+                "success": False,
+                "error": f"Failed to write attack surface artifact: {e}",
+                "output_path": output_path,
+                "summary": artifact["summary"],
+            }
+
+        return {
+            "success": True,
+            "output_path": str(out_path),
+            "summary": artifact["summary"],
+            "domain_plan": [
+                {
+                    "domain": domain["domain"],
+                    "endpoint_count": domain["endpoint_count"],
+                    "batch_count": len(domain["batches"]),
+                    "batches": [
+                        {
+                            "batch_id": batch["batch_id"],
+                            "feature": batch["feature"],
+                            "endpoint_count": len(batch["endpoint_ids"]),
+                            "risk_score": batch["risk_score"],
+                        }
+                        for batch in domain["batches"]
+                    ],
+                }
+                for domain in domains
+            ],
+            "next_steps": [
+                "Analyze domains sequentially in the order shown in domain_plan.",
+                "For each domain, create fresh-context subagents with inherit_context=false.",
+                (
+                    "Pass only output_path plus the assigned batch_id or endpoint_ids "
+                    "to each subagent."
+                ),
+                "Do not start the next domain until the current domain's batches are complete.",
+            ],
+        }
+
+    def _build_endpoint_inventory(
+        self, raw_requests: list[dict[str, Any]], include_static: bool
+    ) -> list[dict[str, Any]]:
+        inventory: dict[tuple[str, str], dict[str, Any]] = {}
+
+        for req in raw_requests:
+            if not isinstance(req, dict):
+                continue
+
+            host = str(req.get("host") or "").strip()
+            raw_path = str(req.get("path") or "/").strip() or "/"
+            path = raw_path.split("?", 1)[0] or "/"
+            if not host or (not include_static and self._is_static_path(path)):
+                continue
+
+            route_template = self._normalize_route_path(path)
+            key = (host, route_template)
+            method = str(req.get("method") or "GET").upper()
+            query_params = sorted(parse_qs(str(req.get("query") or "").lstrip("?")).keys())
+            response = req.get("response") or {}
+            status_code = response.get("statusCode")
+            req_id = req.get("id")
+
+            endpoint = inventory.setdefault(
+                key,
+                {
+                    "endpoint_id": f"ep_{len(inventory) + 1:04d}",
+                    "domain": host,
+                    "route_template": route_template,
+                    "feature": self._feature_key(route_template),
+                    "methods": set(),
+                    "query_params": set(),
+                    "observed_statuses": set(),
+                    "sample_request_ids": [],
+                    "observed_paths": set(),
+                    "risk_score": 0,
+                    "risk_reasons": set(),
+                },
+            )
+
+            endpoint["methods"].add(method)
+            endpoint["query_params"].update(query_params)
+            endpoint["observed_paths"].add(path)
+            if status_code is not None:
+                endpoint["observed_statuses"].add(status_code)
+            if isinstance(req_id, str) and req_id and req_id not in endpoint["sample_request_ids"]:
+                endpoint["sample_request_ids"].append(req_id)
+
+        cleaned = []
+        for endpoint in inventory.values():
+            endpoint["methods"] = sorted(endpoint["methods"])
+            endpoint["query_params"] = sorted(endpoint["query_params"])
+            endpoint["observed_statuses"] = sorted(endpoint["observed_statuses"])
+            endpoint["observed_paths"] = sorted(endpoint["observed_paths"])[:5]
+            endpoint["sample_request_ids"] = endpoint["sample_request_ids"][:5]
+            risk_score, risk_reasons = self._score_endpoint(endpoint)
+            endpoint["risk_score"] = risk_score
+            endpoint["risk_reasons"] = risk_reasons
+            cleaned.append(endpoint)
+
+        cleaned.sort(
+            key=lambda item: (
+                str(item["domain"]),
+                -int(item["risk_score"]),
+                str(item["route_template"]),
+            )
+        )
+        return cleaned
+
+    def _build_domain_batches(
+        self, endpoints: list[dict[str, Any]], max_endpoints_per_batch: int
+    ) -> list[dict[str, Any]]:
+        max_batch_size = max(1, max_endpoints_per_batch)
+        domains: dict[str, dict[str, list[dict[str, Any]]]] = {}
+
+        for endpoint in endpoints:
+            domain = str(endpoint["domain"])
+            feature = str(endpoint["feature"])
+            domains.setdefault(domain, {}).setdefault(feature, []).append(endpoint)
+
+        domain_plans = []
+        for domain, features in sorted(domains.items()):
+            batches = []
+            batch_index = 1
+            for feature, feature_endpoints in sorted(
+                features.items(),
+                key=lambda item: (
+                    -sum(int(ep["risk_score"]) for ep in item[1]),
+                    item[0],
+                ),
+            ):
+                feature_endpoints.sort(
+                    key=lambda ep: (-int(ep["risk_score"]), str(ep["route_template"]))
+                )
+                for start in range(0, len(feature_endpoints), max_batch_size):
+                    chunk = feature_endpoints[start : start + max_batch_size]
+                    batch_id = f"{self._slug(domain)}-{batch_index:02d}"
+                    batches.append(
+                        {
+                            "batch_id": batch_id,
+                            "domain": domain,
+                            "feature": feature,
+                            "endpoint_ids": [str(ep["endpoint_id"]) for ep in chunk],
+                            "endpoint_refs": [
+                                {
+                                    "endpoint_id": ep["endpoint_id"],
+                                    "methods": ep["methods"],
+                                    "route_template": ep["route_template"],
+                                    "sample_request_ids": ep["sample_request_ids"],
+                                    "risk_score": ep["risk_score"],
+                                }
+                                for ep in chunk
+                            ],
+                            "risk_score": sum(int(ep["risk_score"]) for ep in chunk),
+                        }
+                    )
+                    batch_index += 1
+
+            domain_plans.append(
+                {
+                    "domain": domain,
+                    "endpoint_count": sum(len(items) for items in features.values()),
+                    "feature_count": len(features),
+                    "batches": batches,
+                }
+            )
+
+        domain_plans.sort(
+            key=lambda domain: (
+                -sum(int(batch["risk_score"]) for batch in domain["batches"]),
+                str(domain["domain"]),
+            )
+        )
+        return domain_plans
+
+    def _is_static_path(self, path: str) -> bool:
+        lowered = path.lower().split("?", 1)[0]
+        return any(lowered.endswith(ext) for ext in STATIC_EXTENSIONS)
+
+    def _normalize_route_path(self, path: str) -> str:
+        parsed_path = urlparse(path).path or "/"
+        segments = [segment for segment in parsed_path.split("/") if segment]
+        if not segments:
+            return "/"
+
+        normalized = []
+        for segment in segments:
+            if segment.isdigit():
+                normalized.append("{int}")
+            elif UUID_RE.match(segment):
+                normalized.append("{uuid}")
+            elif HEX_RE.match(segment):
+                normalized.append("{hex}")
+            elif TOKENISH_RE.match(segment) and any(ch.isdigit() for ch in segment):
+                normalized.append("{token}")
+            else:
+                normalized.append(segment)
+
+        return "/" + "/".join(normalized)
+
+    def _feature_key(self, route_template: str) -> str:
+        segments = [segment for segment in route_template.strip("/").split("/") if segment]
+        if not segments:
+            return "/"
+        if segments[0] == "api" and len(segments) >= 3 and re.match(r"v\d+", segments[1]):
+            return "/" + "/".join(segments[:3])
+        if segments[0] == "api" and len(segments) >= 2:
+            return "/" + "/".join(segments[:2])
+        return "/" + segments[0]
+
+    def _score_endpoint(self, endpoint: dict[str, Any]) -> tuple[int, list[str]]:
+        score = 1
+        reasons: set[str] = set()
+        methods = set(endpoint.get("methods") or [])
+        route = str(endpoint.get("route_template") or "").lower()
+        query_params = endpoint.get("query_params") or []
+        statuses = set()
+        for status in endpoint.get("observed_statuses") or []:
+            try:
+                statuses.add(int(status))
+            except (TypeError, ValueError):
+                continue
+
+        if methods.intersection(STATE_CHANGING_METHODS):
+            score += 3
+            reasons.add("state-changing method")
+        if query_params:
+            score += min(len(query_params), 3)
+            reasons.add("query parameters")
+        if any(200 <= status < 400 for status in statuses):
+            score += 1
+            reasons.add("successful response observed")
+        if any(status in {401, 403} for status in statuses):
+            score += 1
+            reasons.add("access control boundary")
+
+        for keyword, weight in SENSITIVE_PATH_KEYWORDS.items():
+            if keyword in route:
+                score += weight
+                reasons.add(f"sensitive path keyword: {keyword}")
+
+        return score, sorted(reasons)
+
+    def _slug(self, value: str) -> str:
+        cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", value.strip().lower()).strip("-")
+        return cleaned[:40] or "domain"
 
     def view_request(
         self,
@@ -778,7 +1156,9 @@ class ProxyManager:
                 "showing": f"Latest {len(cleaned_requests)} requests",
             }
 
-            return {"entry": cleaned} if cleaned else {"error": "Failed to process sitemap entry"}  # noqa: TRY300
+            return (
+                {"entry": cleaned} if cleaned else {"error": "Failed to process sitemap entry"}
+            )  # noqa: TRY300
 
         except (TransportQueryError, ValueError, KeyError) as e:
             return {"error": f"Failed to fetch sitemap entry: {e}"}

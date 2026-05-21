@@ -63,6 +63,7 @@
             "group": "Advanced",
             "pages": [
               "advanced/configuration",
+              "advanced/burp-proxy-routing",
               "advanced/skills",
               "contributing"
             ]

@@ -81,6 +81,7 @@ tensorboard/
 # Agent execution traces
 strix_runs/
 agent_runs/
+.strix-local/
 
 # Misc
 *.log

@@ -2,8 +2,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Any, ClassVar
-
+from typing import Any, ClassVar, cast
 
 STRIX_API_BASE = "https://models.strix.ai/api/v1"
 
@@ -20,6 +19,7 @@ class Config:
     ollama_api_base = None
     strix_reasoning_effort = "high"
     strix_llm_max_retries = "5"
+    strix_llm_max_concurrency = "2"
     strix_memory_compressor_timeout = "30"
     llm_timeout = "300"
     _LLM_CANONICAL_NAMES = (
@@ -31,6 +31,7 @@ class Config:
         "ollama_api_base",
         "strix_reasoning_effort",
         "strix_llm_max_retries",
+        "strix_llm_max_concurrency",
         "strix_memory_compressor_timeout",
         "llm_timeout",
     )
@@ -44,6 +45,7 @@ class Config:
     strix_runtime_backend = "docker"
     strix_sandbox_execution_timeout = "120"
     strix_sandbox_connect_timeout = "10"
+    strix_caido_host_port = "48080"
 
     # Telemetry
     strix_telemetry = "1"
@@ -130,9 +132,13 @@ class Config:
     @classmethod
     def apply_saved(cls, force: bool = False) -> dict[str, str]:
         saved = cls.load()
-        env_vars = saved.get("env", {})
-        if not isinstance(env_vars, dict):
-            env_vars = {}
+        loaded_env_vars: Any = saved.get("env", {})
+        env_vars: dict[str, str] = {}
+        if isinstance(loaded_env_vars, dict):
+            typed_env_vars = cast("dict[Any, Any]", loaded_env_vars)
+            env_vars = {
+                str(var_name): str(var_value) for var_name, var_value in typed_env_vars.items()
+            }
         cleared_vars = {
             var_name
             for var_name in cls.tracked_vars()
@@ -148,7 +154,7 @@ class Config:
                 env_vars.pop(var_name, None)
             if cls._config_file_override is None:
                 cls.save({"env": env_vars})
-        applied = {}
+        applied: dict[str, str] = {}
 
         for var_name, var_value in env_vars.items():
             if var_name in cls.tracked_vars() and (force or var_name not in os.environ):
@@ -164,7 +170,7 @@ class Config:
 
     @classmethod
     def capture_current(cls) -> dict[str, Any]:
-        env_vars = {}
+        env_vars: dict[str, str] = {}
         for var_name in cls.tracked_vars():
             value = os.getenv(var_name)
             if value:
@@ -210,6 +216,8 @@ def resolve_llm_config() -> tuple[str | None, str | None, str | None]:
         return None, None, None
 
     api_key = Config.get("llm_api_key")
+    if not api_key and model.startswith("openai/"):
+        api_key = os.getenv("OPENAI_API_KEY")
 
     if model.startswith("strix/"):
         api_base: str | None = STRIX_API_BASE

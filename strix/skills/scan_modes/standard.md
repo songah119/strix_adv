@@ -33,6 +33,7 @@ Systematic testing across the full attack surface. Understand the application be
 - Fingerprint technology stack
 - Map user roles and access levels
 - Capture traffic with proxy to understand request/response patterns
+- After crawling, run `collect_attack_surface()` to freeze discovered endpoints into an artifact. Analyze domains sequentially from the returned `domain_plan`; within each domain, use the generated feature batches instead of carrying the whole proxy history in context.
 
 ## Phase 2: Business Logic Analysis
 
@@ -47,6 +48,8 @@ Before testing for vulnerabilities, understand the application:
 ## Phase 3: Systematic Testing
 
 Test each attack surface methodically. Spawn focused subagents for different areas.
+
+For endpoint-heavy web/API targets, spawn batch agents with `inherit_context=false` and pass only the `collect_attack_surface()` artifact path plus the assigned `batch_id`/`endpoint_ids`. Complete one domain's batches before moving to the next domain unless scope pressure requires explicit parallelism.
 
 **Input Validation**
 - Injection testing on all input fields (SQL, XSS, command, template)

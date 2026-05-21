@@ -1,0 +1,239 @@
+---
+title: "Local Burp Workflow"
+description: "Run this checkout of Strix through Burp with fixed Caido routing"
+---
+
+이 문서는 이 저장소 checkout에 들어 있는 수정된 Strix를 로컬 Burp Suite와 함께
+사용하는 절차입니다. 이미 전역에 설치된 `strix`가 있어도, 아래 wrapper를 쓰면
+이 checkout의 코드가 실행됩니다.
+
+## What This Sets Up
+
+트래픽 흐름은 다음과 같습니다.
+
+```text
+Strix sandbox browser/tools
+  -> host Burp, http://host.docker.internal:8080
+  -> host Caido, http://127.0.0.1:48080
+  -> target URL
+```
+
+역할은 분리되어 있습니다.
+
+| Component | Purpose |
+| --- | --- |
+| Burp `8080` | 사람이 Strix 트래픽을 관찰하고 조작하는 프록시 |
+| Caido host `48080` | Strix가 proxy history, sitemap, replay 기능에 쓰는 프록시 |
+| Caido container `48080` | 컨테이너 내부 Caido 포트. 호스트 `48080`에 매핑됩니다. |
+
+호스트의 `48080`은 Strix 샌드박스 Caido용으로 예약됩니다. 이미 다른 Caido나
+서비스가 `48080`을 사용 중이면 포트 충돌이 납니다. 이 경우 기존 서비스를 끄거나
+`STRIX_CAIDO_HOST_PORT`를 다른 값으로 바꿉니다.
+
+## One-Time Setup
+
+저장소 루트에서 한 번만 실행합니다.
+
+```bash
+cd /path/to/strix
+./scripts/setup-local-burp.sh
+```
+
+이 스크립트가 하는 일:
+
+- `uv`가 없으면 `.strix-local/bin/uv`에 설치합니다.
+- 이 checkout 기준 Python 3.12 환경을 준비합니다.
+- Burp용 sandbox image `strix-sandbox:burp`를 빌드합니다.
+- `.strix-local/burp.env`에 실행 환경값을 저장합니다.
+
+기본값:
+
+```bash
+STRIX_IMAGE=strix-sandbox:burp
+STRIX_BURP_PORT=8080
+STRIX_CAIDO_HOST_PORT=48080
+STRIX_PROXY_TOOLS=http://host.docker.internal:8080
+STRIX_BROWSER_PROXY=http://host.docker.internal:8080
+STRIX_PYTHON=3.12
+STRIX_LLM=openai/gpt-5.4-mini
+```
+
+`openai/gpt-5.4-mini` is the default for this wrapper because it is much
+cheaper than full `openai/gpt-5.4` while still being capable enough for agentic
+tool use. For very cheap smoke tests, override it with `openai/gpt-5.4-nano`;
+expect lower finding quality.
+
+```bash
+STRIX_LLM=openai/gpt-5.4-nano ./scripts/setup-local-burp.sh --skip-docker-build
+```
+
+OpenAI API billing is separate from ChatGPT Pro/Plus billing, so you still need
+an API key with API billing enabled.
+
+다른 포트를 쓰고 싶으면 setup 전에 환경변수로 지정합니다.
+
+```bash
+STRIX_CAIDO_HOST_PORT=48081 ./scripts/setup-local-burp.sh
+```
+
+다른 Python 버전을 쓰려면 `STRIX_PYTHON`을 지정할 수 있지만, dependency wheel
+호환성을 위해 기본값 `3.12`를 권장합니다.
+
+```bash
+STRIX_PYTHON=3.12 ./scripts/setup-local-burp.sh
+```
+
+랜덤 Caido host port를 쓰고 싶으면 빈 값으로 지정합니다. 이 모드에서는 Burp
+upstream proxy port를 실행마다 확인해야 하므로 기본 권장값은 아닙니다.
+
+```bash
+STRIX_CAIDO_HOST_PORT= ./scripts/setup-local-burp.sh
+```
+
+## Burp Setup
+
+Burp에서 `Proxy > Proxy settings`를 엽니다.
+
+Listener:
+
+| Setting | Value |
+| --- | --- |
+| Bind address | `All interfaces` |
+| Bind port | `8080` |
+| Intercept | `Off` |
+
+Upstream proxy rule:
+
+| Setting | Value |
+| --- | --- |
+| Destination host | `*` |
+| Destination port | `*` |
+| Proxy host | `127.0.0.1` |
+| Proxy port | `48080` |
+
+이 upstream rule이 있어야 Burp에서 본 요청이 Caido에도 쌓이고, Strix의
+`list_requests()`, `list_sitemap()`, `repeat_request()`, `collect_attack_surface()`
+기능이 계속 동작합니다.
+
+## Running Scans
+
+항상 전역 `strix` 대신 wrapper를 사용합니다.
+
+```bash
+./scripts/strix-burp.sh --target https://target.example.com
+```
+
+URL만 바꿔 반복 실행하면 됩니다.
+
+```bash
+./scripts/strix-burp.sh --target https://app1.example.com
+./scripts/strix-burp.sh --target https://app2.example.net
+```
+
+로컬에서 실행 중인 앱을 테스트할 때는 `localhost` 대신
+`host.docker.internal`을 사용합니다. Strix 스캔은 Docker 컨테이너 안에서
+실행되기 때문입니다.
+
+```bash
+./scripts/strix-burp.sh --target http://host.docker.internal:3000
+```
+
+endpoint batching을 더 강하게 지시하려면 instruction을 추가합니다.
+
+```bash
+./scripts/strix-burp.sh \
+  --target https://target.example.com \
+  --instruction "After reconnaissance, call collect_attack_surface and analyze domains sequentially from the returned domain_plan. Use inherit_context=false for endpoint batch agents."
+```
+
+## Why Not Run `strix` Directly?
+
+이미 로컬에 설치된 `strix`가 있으면 `strix --target ...` 명령은 전역 설치된
+바이너리를 실행할 수 있습니다. 그러면 이 checkout의 수정 사항이 반영되지 않을 수
+있습니다.
+
+`./scripts/strix-burp.sh`는 내부적으로 다음 형태로 실행합니다.
+
+```bash
+uv run --project /path/to/strix --python 3.12 --extra sandbox strix ...
+```
+
+그래서 항상 이 checkout의 Python 코드와 dependency 환경을 사용합니다.
+
+## Port 48080 Safety
+
+`48080`이라는 숫자가 두 번 등장해서 헷갈릴 수 있습니다.
+
+- 컨테이너 내부 Caido는 원래 `127.0.0.1:48080`에서 실행됩니다.
+- 수정된 런타임은 그 컨테이너 포트를 호스트 `127.0.0.1:48080`에 고정 매핑합니다.
+
+문제 없는 경우:
+
+- 호스트에서 `48080`을 쓰는 서비스가 없습니다.
+- Strix 스캔을 한 번에 하나만 실행합니다.
+
+문제가 되는 경우:
+
+- 호스트에 별도 Caido가 `48080`으로 이미 떠 있습니다.
+- 이전 Strix scan container가 살아 있어서 `48080`을 점유 중입니다.
+- 여러 Strix scan을 동시에 실행하려고 합니다.
+
+확인:
+
+```bash
+lsof -nP -iTCP:48080 -sTCP:LISTEN
+docker ps --filter "publish=48080" --format "table {{.Names}}\t{{.Ports}}"
+```
+
+기존 Strix container가 남아 있으면 정리합니다.
+
+```bash
+docker ps --filter "name=strix-scan" --format "{{.Names}}"
+docker rm -f <container-name>
+```
+
+다른 포트를 쓰려면:
+
+```bash
+export STRIX_CAIDO_HOST_PORT=48081
+./scripts/setup-local-burp.sh --skip-docker-build
+./scripts/strix-burp.sh --target https://target.example.com
+```
+
+이때 Burp upstream proxy도 `127.0.0.1:48081`로 바꿉니다.
+
+## Quick Verification
+
+설정 확인:
+
+```bash
+cat .strix-local/burp.env
+docker image inspect strix-sandbox:burp --format '{{.Id}}'
+./scripts/strix-burp.sh --help
+```
+
+스캔 중 포트 확인:
+
+```bash
+docker ps --filter "name=strix-scan" --format "table {{.Names}}\t{{.Ports}}"
+```
+
+정상이라면 다음과 비슷한 매핑이 보입니다.
+
+```text
+0.0.0.0:48080->48080/tcp
+```
+
+Burp `Proxy > HTTP history`에 target 요청이 보이면 routing이 된 것입니다.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `uv is not installed` | setup을 아직 실행하지 않음 | `./scripts/setup-local-burp.sh` |
+| setup 중 Rust compiler 에러 | Python 3.14 등 dependency wheel이 부족한 버전을 사용함 | 기본 setup을 다시 실행해 Python 3.12 환경 사용 |
+| `Burp is not listening` | Burp listener가 꺼져 있음 | Burp listener `All interfaces:8080`, Intercept Off |
+| `localhost:48080 is already in use` | host Caido port 충돌 | 기존 서비스 중지 또는 `STRIX_CAIDO_HOST_PORT=48081` |
+| Burp에는 보이지만 Strix proxy tools가 비어 있음 | Burp upstream이 Caido로 안 감 | Burp upstream proxy를 `127.0.0.1:48080`으로 설정 |
+| target이 로컬 앱인데 접속 실패 | 컨테이너 안의 `localhost`를 사용함 | `http://host.docker.internal:<port>` 사용 |
+| 수정사항이 반영되지 않음 | 전역 `strix`를 실행함 | `./scripts/strix-burp.sh` 사용 |

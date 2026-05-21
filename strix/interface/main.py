@@ -103,7 +103,7 @@ def validate_environment() -> None:  # noqa: PLR0912, PLR0915
                 error_text.append("• ", style="white")
                 error_text.append("STRIX_LLM", style="bold cyan")
                 error_text.append(
-                    " - Model name to use with litellm (e.g., 'openai/gpt-5.4')\n",
+                    " - Model name to use with litellm (e.g., 'openai/gpt-5.4-mini')\n",
                     style="white",
                 )
 
@@ -142,7 +142,7 @@ def validate_environment() -> None:  # noqa: PLR0912, PLR0915
                     )
 
         error_text.append("\nExample setup:\n", style="white")
-        error_text.append("export STRIX_LLM='openai/gpt-5.4'\n", style="dim white")
+        error_text.append("export STRIX_LLM='openai/gpt-5.4-mini'\n", style="dim white")
 
         if missing_optional_vars:
             for var in missing_optional_vars:

@@ -58,8 +58,28 @@ print(f"Status: {response['status_code']}")
 | `repeat_request()`     | Replay a request with modifications        |
 | `send_request()`       | Send a new HTTP request                    |
 | `scope_rules()`        | Manage proxy scope (allowlist/denylist)    |
+| `collect_attack_surface()` | Export endpoint inventory and domain batches |
 | `list_sitemap()`       | View discovered endpoints                  |
 | `view_sitemap_entry()` | Get details for a sitemap entry            |
+
+### Attack Surface Batching
+
+After crawling or browsing the target, Strix can freeze the discovered proxy
+traffic into a bounded analysis plan:
+
+```python
+plan = collect_attack_surface(
+    max_requests=2000,
+    max_endpoints_per_batch=10
+)
+print(plan["output_path"])
+print(plan["domain_plan"])
+```
+
+The artifact groups deduplicated endpoints by domain and feature path. Batch
+agents can then analyze one domain at a time using only the artifact path and
+assigned `batch_id`, which keeps context small while preserving endpoint
+coverage.
 
 ### Example: Automated IDOR Testing
 

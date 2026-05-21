@@ -43,6 +43,7 @@ Thorough understanding before exploitation. Test every parameter, every endpoint
 - Map all user roles with different account types
 - Document rate limiting, WAF rules, security controls
 - Document complete application architecture as understood from outside
+- After exhaustive mapping, run `collect_attack_surface()` to freeze the proxy-derived inventory and create domain/feature batches. Treat the artifact as the coverage ledger and avoid reloading broad proxy history into every analysis agent.
 
 ## Phase 2: Business Logic Deep Dive
 
@@ -155,6 +156,7 @@ Spawn specialized agents at each level. Scale horizontally to maximum paralleliz
 - Do NOT overload a single agent with multiple vulnerability types
 - Each agent focuses on one specific area or vulnerability type
 - Creates a massive parallel swarm covering every angle
+- For endpoint-heavy targets, prefer domain-sequential batching from the `collect_attack_surface()` artifact: complete all generated batches for one domain before starting the next domain. Create each endpoint batch agent with `inherit_context=false` and pass only the artifact path plus its `batch_id` or explicit `endpoint_ids`.
 
 ## Mindset
 

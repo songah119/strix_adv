@@ -67,6 +67,10 @@ Only create a new agent if no existing agent is handling the specific task.</des
   The agent runs asynchronously and independently, allowing the parent to continue
   immediately while the new agent executes its task in the background.
 
+  For endpoint/domain batch analysis from collect_attack_surface, set inherit_context=false
+  and pass only the artifact path plus assigned batch_id or endpoint_ids. This avoids
+  copying large reconnaissance history into every batch agent.
+
   If you as a parent agent don't absolutely have anything to do while your subagents are running, you can use wait_for_message tool. The subagent will continue to run in the background, and update you when it's done.
   </details>
     <parameters>

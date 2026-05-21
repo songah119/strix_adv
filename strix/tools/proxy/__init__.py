@@ -1,4 +1,5 @@
 from .proxy_actions import (
+    collect_attack_surface,
     list_requests,
     list_sitemap,
     repeat_request,
@@ -10,6 +11,7 @@ from .proxy_actions import (
 
 
 __all__ = [
+    "collect_attack_surface",
     "list_requests",
     "list_sitemap",
     "repeat_request",
